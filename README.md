@@ -65,7 +65,7 @@ The app makes no network connections. Its settings are saved in `%AppData%\Monit
 
 Every push is compiled by the GitHub Actions workflow in `.github/workflows/build.yml`. To build locally, open `MonitorMaster.ahk` in Ahk2Exe, choose the AutoHotkey v2 64-bit base file and `assets/icon.ico`, and press Convert.
 
-To publish a release, update the version number in both places at the top of `MonitorMaster.ahk`, then create a release on GitHub with a new tag such as `v0.9.3`. The workflow builds the `.exe` and attaches it a few minutes later.
+To publish a release, update the version number in both places at the top of `MonitorMaster.ahk`, then create a release on GitHub with a new tag such as `v0.9.4`. The workflow builds the `.exe` and attaches it a few minutes later.
 
 ## Reporting a problem
 

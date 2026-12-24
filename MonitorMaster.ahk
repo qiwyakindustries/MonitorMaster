@@ -4,10 +4,10 @@ Persistent
 
 ;@Ahk2Exe-SetName Monitor Master
 ;@Ahk2Exe-SetDescription Monitor Master
-;@Ahk2Exe-SetVersion 0.9.3
+;@Ahk2Exe-SetVersion 0.9.4
 ;@Ahk2Exe-SetCopyright Monitor Master contributors (MIT License)
 ;@Ahk2Exe-SetOrigFilename MonitorMaster.exe
-appVersion := "0.9.3"   ; keep the same as SetVersion above
+appVersion := "0.9.4"   ; keep the same as SetVersion above
 
 ; Monitor Master: a small control panel for each monitor on its own:
 ; black it out, put it in standby, set brightness, contrast and blue light, switch its input,
@@ -18,6 +18,8 @@ appVersion := "0.9.3"   ; keep the same as SetVersion above
 ;   Ctrl+Alt+B        black out / restore the monitor the mouse is on
 ;   Ctrl+Alt+0        restore every monitor
 ; Clicking a blacked-out monitor also restores it. Restoring wakes a monitor from standby.
+
+CloseOtherCopies()
 
 ; Use real pixels, so monitors with different scaling are covered fully
 DllCall("SetThreadDpiAwarenessContext", "ptr", -3, "ptr")
@@ -110,6 +112,27 @@ if !(A_Args.Length && A_Args[1] = "/tray")
     ShowPanel()
 SetTimer CheckIdle, 1000
 SetTimer KeepWarmth, 30000
+
+; #SingleInstance only notices the same file. This also closes copies running from other
+; folders, older versions, and the script or .exe, so there is only ever one
+CloseOtherCopies() {
+    ; Copies started at the same moment take turns here
+    turn := DllCall("CreateMutex", "ptr", 0, "int", false, "str", "MonitorMasterStarting", "ptr")
+    DllCall("WaitForSingleObject", "ptr", turn, "uint", 10000)
+    DetectHiddenWindows true
+    for hwnd in WinGetList("ahk_class AutoHotkey") {
+        try {
+            if (hwnd = A_ScriptHwnd || !(WinGetTitle(hwnd) ~= "i)(MonitorMaster|BlackoutMonitors)[^\\]*\.(exe|ahk)( - AutoHotkey|$)"))
+                continue
+            pid := WinGetPID(hwnd)
+            PostMessage 0x10, 0, 0, , hwnd   ; ask it to quit, so it restores the screens first
+            if !WinWaitClose(hwnd, , 4)
+                ProcessClose pid
+        }
+    }
+    DetectHiddenWindows false
+    DllCall("ReleaseMutex", "ptr", turn), DllCall("CloseHandle", "ptr", turn)
+}
 
 ; ---------- Panel ----------
 

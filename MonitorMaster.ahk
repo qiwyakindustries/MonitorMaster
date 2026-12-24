@@ -1,13 +1,13 @@
 ﻿#Requires AutoHotkey v2.0
-#SingleInstance Force
+#SingleInstance Off   ; OnlyOneCopy below does this job
 Persistent
 
 ;@Ahk2Exe-SetName Monitor Master
 ;@Ahk2Exe-SetDescription Monitor Master
-;@Ahk2Exe-SetVersion 0.9.4
+;@Ahk2Exe-SetVersion 0.9.5
 ;@Ahk2Exe-SetCopyright Monitor Master contributors (MIT License)
 ;@Ahk2Exe-SetOrigFilename MonitorMaster.exe
-appVersion := "0.9.4"   ; keep the same as SetVersion above
+appVersion := "0.9.5"   ; keep the same as SetVersion above
 
 ; Monitor Master: a small control panel for each monitor on its own:
 ; black it out, put it in standby, set brightness, contrast and blue light, switch its input,
@@ -19,7 +19,9 @@ appVersion := "0.9.4"   ; keep the same as SetVersion above
 ;   Ctrl+Alt+0        restore every monitor
 ; Clicking a blacked-out monitor also restores it. Restoring wakes a monitor from standby.
 
-CloseOtherCopies()
+startedFrom := FileGetTime(A_ScriptFullPath)   ; to notice when the file has been updated since
+showMessage := DllCall("RegisterWindowMessage", "str", "MonitorMasterShow", "uint")
+OnlyOneCopy()
 
 ; Use real pixels, so monitors with different scaling are covered fully
 DllCall("SetThreadDpiAwarenessContext", "ptr", -3, "ptr")
@@ -111,20 +113,25 @@ BuildPanel()
 if !(A_Args.Length && A_Args[1] = "/tray")
     ShowPanel()
 SetTimer CheckIdle, 1000
+OnMessage showMessage, AskedToShow   ; from here on, a second copy can ask for the panel
 SetTimer KeepWarmth, 30000
 
-; #SingleInstance only notices the same file. This also closes copies running from other
-; folders, older versions, and the script or .exe, so there is only ever one
-CloseOtherCopies() {
+; Opening the app while it is running just shows the panel that is already there, which is
+; much faster than starting again. A copy from another folder, an older version, or a file
+; that has changed since it was started is closed and replaced by this one
+OnlyOneCopy() {
     ; Copies started at the same moment take turns here
     turn := DllCall("CreateMutex", "ptr", 0, "int", false, "str", "MonitorMasterStarting", "ptr")
     DllCall("WaitForSingleObject", "ptr", turn, "uint", 10000)
     DetectHiddenWindows true
     for hwnd in WinGetList("ahk_class AutoHotkey") {
         try {
-            if (hwnd = A_ScriptHwnd || !(WinGetTitle(hwnd) ~= "i)(MonitorMaster|BlackoutMonitors)[^\\]*\.(exe|ahk)( - AutoHotkey|$)"))
+            title := WinGetTitle(hwnd)
+            if (hwnd = A_ScriptHwnd || !(title ~= "i)(MonitorMaster|BlackoutMonitors)[^\\]*\.(exe|ahk)( - AutoHotkey|$)"))
                 continue
             pid := WinGetPID(hwnd)
+            if (RegExReplace(title, " - AutoHotkey v[\d.]+$") = A_ScriptFullPath && AskToShow(hwnd, pid))
+                ExitApp
             PostMessage 0x10, 0, 0, , hwnd   ; ask it to quit, so it restores the screens first
             if !WinWaitClose(hwnd, , 4)
                 ProcessClose pid
@@ -132,6 +139,32 @@ CloseOtherCopies() {
     }
     DetectHiddenWindows false
     DllCall("ReleaseMutex", "ptr", turn), DllCall("CloseHandle", "ptr", turn)
+}
+
+; True if the running copy is up to date and has shown its panel
+AskToShow(hwnd, pid) {
+    DllCall("AllowSetForegroundWindow", "uint", pid)   ; let it come to the front
+    show := !(A_Args.Length && A_Args[1] = "/tray")
+    Loop 10 {   ; it may be busy, or still starting
+        answer := 0
+        try answer := SendMessage(showMessage, show, 0, , hwnd, , , , 1000)
+        if answer
+            return answer = 1
+        Sleep 200
+    }
+    return false
+}
+
+; The running copy's side of that question: 1 = done, 2 = my file has changed, replace me
+AskedToShow(show, *) {
+    try changed := FileGetTime(A_ScriptFullPath) != startedFrom
+    catch
+        changed := true
+    if changed
+        return 2
+    if show
+        SetTimer ShowPanel, -1
+    return 1
 }
 
 ; ---------- Panel ----------
@@ -913,8 +946,6 @@ SetTheme(ctrl, name) {
 
 ShowPanel() {
     ; If the panel is behind a black screen, bring that screen back first
-    for i in cards
-        ShowDetails(i)
     if sized
         panel.Show()
     else
@@ -922,6 +953,7 @@ ShowPanel() {
     n := MonitorOfWindow(panel.Hwnd)
     if covers.Has(n)
         Restore(n)
+    SetTimer RefreshDetails, -50   ; after the panel is up, so it appears at once
 }
 
 SetAuto(n, text) {

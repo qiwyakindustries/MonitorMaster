@@ -4,17 +4,19 @@ Persistent
 
 ;@Ahk2Exe-SetName Monitor Master
 ;@Ahk2Exe-SetDescription Monitor Master
-;@Ahk2Exe-SetVersion 0.9.5
+;@Ahk2Exe-SetVersion 0.9.9
 ;@Ahk2Exe-SetCopyright Monitor Master contributors (MIT License)
 ;@Ahk2Exe-SetOrigFilename MonitorMaster.exe
-appVersion := "0.9.5"   ; keep the same as SetVersion above
+appVersion := "0.9.9"   ; keep the same as SetVersion above
 
 ; Monitor Master: a small control panel for each monitor on its own:
 ; black it out, put it in standby, set brightness, contrast and blue light, switch its input,
 ; turn it off on a timer, and see or change its refresh rate and HDR.
 ;   Win+Ctrl+Shift+Q  black out / restore every monitor
+;   Win+Ctrl+Shift+W  put every monitor in standby / wake them all
 ;   Ctrl+Alt+M        open the panel
 ;   Ctrl+Alt+1 ... 9  black out / restore that monitor
+;   Ctrl+Alt+Shift+1 ... 9  put that monitor in standby / wake it
 ;   Ctrl+Alt+B        black out / restore the monitor the mouse is on
 ;   Ctrl+Alt+0        restore every monitor
 ; Clicking a blacked-out monitor also restores it. Restoring wakes a monitor from standby.
@@ -73,6 +75,10 @@ barW     := Ceil(SysGet(2) * 96 / A_ScreenDPI)   ; width of a scroll bar
 places   := []      ; every control on the panel, with its spot inside its section
 columns  := 0       ; how many monitor sections are next to each other right now
 scrollY  := 0, scrollMax := 0
+wakeOn   := Integer(IniRead(settingsFile, "Panel", "Wake", 1))   ; wake from standby for the mouse or an alarm
+wake     := {quietUntil: 0, active: 0, x: 0, y: 0, lastX: 0, lastY: 0, moved: 0}
+popups   := Map()   ; window -> when it was first seen, 0 = leave it alone
+helpWin  := ""      ; the list of shortcuts, while it is open
 panelPos := ""      ; where the panel was before it was rebuilt
 sized    := false   ; true once the panel has been given its size and place
 fadeMinutes  := 10   ; the scheduled blue light filter comes and goes over this long
@@ -85,17 +91,21 @@ darkMode := Integer(IniRead(settingsFile, "Panel", "Dark", !WindowsUsesLight()))
 DllCall("LoadLibrary", "str", "dxva2", "ptr")
 OnExit CleanUp
 
-Loop 9
-    Hotkey "^!" A_Index, (key) => Toggle(Integer(SubStr(key, -1)))
+Loop 9 {
+    Hotkey "^!" A_Index, (key) => (Toggle(Integer(SubStr(key, -1))), KeyWait(SubStr(key, -1)))
+    Hotkey "^!+" A_Index, (key) => (StandbyKey(Integer(SubStr(key, -1))), KeyWait(SubStr(key, -1)))
+}
 Hotkey "^!b", (*) => Toggle(MonitorUnderMouse())
 Hotkey "^!0", (*) => RestoreAll()
-Hotkey "#^+q", (*) => ToggleAll()
+Hotkey "#^+q", (*) => (ToggleAll(), KeyWait("q"))          ; KeyWait: holding the keys counts once
+Hotkey "#^+w", (*) => (ToggleStandbyAll(), KeyWait("w"))
 Hotkey "^!m", (*) => ShowPanel()
 
 A_IconTip := "Monitor Master " appVersion
 A_TrayMenu.Delete()
 A_TrayMenu.Add("Open panel", (*) => ShowPanel())
 A_TrayMenu.Add("Black out all monitors", (*) => BlackOutAll())
+A_TrayMenu.Add("Put all monitors in standby", (*) => StandByAll())
 A_TrayMenu.Add("Restore all monitors", (*) => RestoreAll())
 A_TrayMenu.Add()
 A_TrayMenu.Add("Quit", (*) => ExitApp())
@@ -177,6 +187,7 @@ BuildPanel() {
             if (WinGetMinMax(panel.Hwnd) != -1)
                 panelPos := {x: x, y: y}
         }
+        CloseHelp()
         panel.Destroy()
     }
     CloseHandles()
@@ -188,20 +199,29 @@ BuildPanel() {
     panel.SetFont("s10", "Segoe UI")
 
     ; Everything is first made in one column. Arrange then moves each section to its spot
-    all := panel.AddButton("x20 y16 w100 h34", "Black out all")
+    panel.SetFont("s9")
+    all := panel.AddButton("x20 y16 w78 h34", "Black out all")
     all.tip := "Win+Ctrl+Shift+Q"
     all.OnEvent("Click", (*) => BlackOutAll())
-    panel.AddButton("x126 yp w88 h34", "Restore all").OnEvent("Click", (*) => RestoreAll())
-    identify := panel.AddButton("x220 yp w72 h34", "Identify")
+    rest := panel.AddButton("x102 yp w70 h34", "Standby all")
+    rest.tip := "Win+Ctrl+Shift+W`nTurn every monitor off to save power.`nAny that can't do standby are blacked out instead"
+    rest.OnEvent("Click", (*) => StandByAll())
+    panel.AddButton("x176 yp w70 h34", "Restore all").OnEvent("Click", (*) => RestoreAll())
+    identify := panel.AddButton("x250 yp w50 h34", "Identify")
     identify.tip := "Show each monitor's number on its screen"
     identify.OnEvent("Click", (*) => ShowNumbers())
     Remember("top", 20, 0)
 
-    panel.SetFont("s14", "Segoe UI Symbol")
-    arrangeBtn := panel.AddButton("x420 y16 w42 h34" (count = 1 ? " Hidden" : ""), "")
+    panel.SetFont("s12", "Segoe UI Symbol")
+    arrangeBtn := panel.AddButton("x420 y16 w28 h34" (count = 1 ? " Hidden" : ""), "")
     arrangeBtn.role := "arrange"
     arrangeBtn.OnEvent("Click", (*) => SwitchLayout())
-    mode := panel.AddButton("x470 yp w42 h34", "")
+    panel.SetFont("s10", "Segoe UI")
+    help := panel.AddButton("x452 yp w28 h34", "?")
+    help.tip := "Keyboard shortcuts"
+    help.OnEvent("Click", (ctrl, *) => ToggleHelp(ctrl))
+    panel.SetFont("s12", "Segoe UI Symbol")
+    mode := panel.AddButton("x484 yp w28 h34", "")
     mode.role := "mode"
     mode.OnEvent("Click", (*) => SetDarkMode(!darkMode))
     Remember("icons", 420, 0)
@@ -225,15 +245,18 @@ BuildPanel() {
     to.OnEvent("Change", (ctrl, *) => SetSchedule("to", (ctrl.Value - 1) * 30))
     Remember("bottom", 20, y)
     AddCheck(20, y, 150, "Start with Windows", FileExist(startupLink) ? 1 : 0, SetStartup)
+    waking := AddCheck(180, y, 200, "Wake on mouse or alarm", wakeOn, SetWake)
+    waking.label.tip := "A screen in standby wakes when you move the mouse onto it,`nor when an alarm or other window pops up there"
     Remember("startup", 20, y)
     panel.SetFont("s9")
     note := panel.AddText("x20 y" y " w" cardW " h34", "Click a black screen to bring it back. "
-        . "Win+Ctrl+Shift+Q: black out or restore all. Ctrl+Alt+M: open this panel.")
+        . "Win+Ctrl+Shift+Q: black out all, +W: standby all. Ctrl+Alt+M: open this panel.")
     note.role := "note"
     Remember("note", 20, y)
     panel.SetFont("s10")
 
     ApplyTheme()
+    panel.OnEvent("Close", (*) => CloseHelp())
     panel.OnEvent("Size", (g, minMax, w, h) => minMax = -1 ? 0 : Arrange(w, h))
     SetTimer ReadMonitors, -300   ; ask the monitors after the panel has been drawn
 }
@@ -247,6 +270,53 @@ Remember(section, x, y) {
         ctrl.GetPos(&cx, &cy)
         places.Push({ctrl: ctrl, section: section, x: cx - x, y: cy - y})
     }
+}
+
+; ---------- List of shortcuts ----------
+
+ToggleHelp(button) {
+    global helpWin
+    if helpWin {
+        CloseHelp()
+        return
+    }
+    look := Colors()
+    helpWin := Gui("+Owner" panel.Hwnd " +ToolWindow", "Shortcuts")
+    helpWin.BackColor := look.back
+    helpWin.MarginX := 16, helpWin.MarginY := 14
+    for row in [["Win+Ctrl+Shift+Q", "Black out or restore all"]
+        , ["Win+Ctrl+Shift+W", "Standby or wake all"]
+        , ["Ctrl+Alt+1 to 9", "Black out or restore that monitor"]
+        , ["Ctrl+Alt+Shift+1 to 9", "Standby or wake that monitor"]
+        , ["Ctrl+Alt+B", "Black out the monitor under the mouse"]
+        , ["Ctrl+Alt+0", "Restore all"]
+        , ["Ctrl+Alt+M", "Open the panel"]
+        , ["Click a dark screen", "Bring that one back"]] {
+        y := 14 + (A_Index - 1) * 26
+        helpWin.SetFont("s9 bold c" look.ink, "Segoe UI")
+        helpWin.AddText("x16 y" y " w152 h20", row[1])
+        helpWin.SetFont("s9 norm c" look.ink)
+        helpWin.AddText("x176 y" y " w240 h20", row[2])
+    }
+    try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", helpWin.Hwnd, "uint", 20, "int*", darkMode, "uint", 4)
+    helpWin.OnEvent("Close", (*) => CloseHelp())
+    helpWin.OnEvent("Escape", (*) => CloseHelp())
+
+    ; Just under the button, but always fully on the screen
+    helpWin.Show("Hide AutoSize")
+    WinGetPos , , &w, &h, helpWin.Hwnd
+    WinGetPos &bx, &by, &bw, &bh, button.Hwnd
+    MonitorGetWorkArea MonitorOfWindow(panel.Hwnd), &left, &top, &right, &bottom
+    x := Max(left, Min(bx + bw - w, right - w)), y := Max(top, Min(by + bh + 6, bottom - h))
+    WinMove x, y, , , helpWin.Hwnd
+    helpWin.Show()
+}
+
+CloseHelp() {
+    global helpWin
+    if helpWin
+        helpWin.Destroy()
+    helpWin := ""
 }
 
 ; ---------- Fitting the window ----------
@@ -291,8 +361,8 @@ Arrange(width, height) {
                 x := cols > 1 ? startX + cardW + cardGap : startX
                 y := cols > 1 ? bottomY : bottomY + 30
             case "note":      ; in the top bar next to the layout button, or at the bottom
-                room := inner - 272 - 92 - 32
-                x := cols > 1 ? startX + 288 : startX
+                room := inner - 280 - 92 - 28
+                x := cols > 1 ? startX + 294 : startX
                 y := cols > 1 ? (room > 600 ? 25 : 17) : bottomY + 64
                 p.ctrl.Move(, , cols > 1 ? room : cardW)
             default:
@@ -885,6 +955,7 @@ WindowsUsesLight() => RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Th
 SetDarkMode(on) {
     global darkMode := on ? 1 : 0
     IniWrite darkMode, settingsFile, "Panel", "Dark"
+    CloseHelp()
     ApplyTheme()
 }
 
@@ -1025,6 +1096,8 @@ ReadMonitors() {
         found[n] := m
         FillCard(n)
     }
+    if asleep.Count
+        WatchForWake()
 }
 
 FillCard(n) {
@@ -1215,6 +1288,26 @@ BlackOutAll() {
             BlackOut(A_Index)
 }
 
+; Black first, so every screen goes dark at once, then standby on the ones that can
+StandByAll() {
+    BlackOutAll()
+    Loop MonitorGetCount()
+        if !asleep.Has(A_Index)
+            StandBy(A_Index)
+}
+
+; The standby shortcut: everything off, or everything back if it already is
+ToggleStandbyAll() {
+    dark := AllDark()
+    if (dark && asleep.Count) {
+        RestoreAll()
+        return
+    }
+    StandByAll()
+    if (dark && !asleep.Count)   ; already black, and none of them can do standby
+        RestoreAll()
+}
+
 ; The shortcut: everything black, or everything back if it already is
 ToggleAll() {
     Loop MonitorGetCount()
@@ -1250,6 +1343,110 @@ StandBy(n) {
         return false
     asleep[n] := true
     cards[n].sleep.Text := "Wake"
+    WatchForWake()
+    return true
+}
+
+; ---------- Waking from standby ----------
+
+SetWake(ctrl) {
+    global wakeOn := ctrl.Value
+    IniWrite wakeOn, settingsFile, "Panel", "Wake"
+    if (wakeOn && asleep.Count)
+        WatchForWake()
+}
+
+WatchForWake() {
+    if !wakeOn
+        return
+    wake.quietUntil := A_TickCount + 3000   ; time to let go of the mouse
+    popups.Clear()
+    for hwnd in OpenWindows()   ; already there, so not a reason to wake
+        popups[hwnd] := 0
+    wake.active := WinExist("A")
+    SetTimer CheckWake, 150
+}
+
+CheckWake() {
+    if (!wakeOn || !asleep.Count) {
+        SetTimer CheckWake, 0
+        return
+    }
+    now := A_TickCount
+    MouseGetPos &x, &y
+    if (x != wake.lastX || y != wake.lastY)
+        wake.lastX := x, wake.lastY := y, wake.moved := now
+    ; Small bumps don't add up: measuring starts over whenever the mouse has been still
+    if (now < wake.quietUntil || now - wake.moved > 1000)
+        wake.x := x, wake.y := y
+    else if (Abs(x - wake.x) + Abs(y - wake.y) >= 40) {
+        wake.x := x, wake.y := y
+        if AllDark() {
+            RestoreAll()
+            return
+        }
+        if asleep.Has(n := MonitorUnderMouse())
+            Restore(n)
+    }
+
+    ; An alarm is a window that pops up by itself, so wake the screen it is on. Windows' own
+    ; notifications are the exception: ordinary ones go away after a time set in Windows,
+    ; so only one that is still there later, like an alarm or a reminder, counts
+    seconds := 5
+    DllCall("SystemParametersInfo", "uint", 0x2016, "uint", 0, "uint*", &seconds, "uint", 0)
+    showing := Map()
+    for hwnd in OpenWindows() {
+        showing[hwnd] := true
+        if !popups.Has(hwnd)
+            popups[hwnd] := now
+        else if popups[hwnd] {
+            try fromWindows := WinGetProcessName(hwnd) = "ShellExperienceHost.exe"
+            catch
+                continue
+            if (now - popups[hwnd] > (fromWindows ? (seconds + 4) * 1000 : 1000)) {
+                popups[hwnd] := 0
+                WakeFor(hwnd)
+            }
+        }
+    }
+    for hwnd in popups.Clone()
+        if !showing.Has(hwnd)
+            popups.Delete(hwnd)
+
+    ; Some alarm apps bring a window forward that was already open
+    active := WinExist("A")
+    if (active != wake.active) {
+        wake.active := active
+        if (active && A_TimeIdle > 1000 && showing.Has(active))   ; not something the user just did
+            WakeFor(active)
+    }
+}
+
+WakeFor(hwnd) {
+    n := MonitorOfWindow(hwnd)
+    if (asleep.Has(n) || (covers.Has(n) && AllDark()))
+        Restore(n)
+}
+
+; Windows of other apps that can be seen, leaving out tiny ones and hover tips
+OpenWindows() {
+    list := []
+    for hwnd in WinGetList() {
+        try {
+            if (WinGetPID(hwnd) = ProcessExist() || WinGetMinMax(hwnd) = -1 || WinGetClass(hwnd) = "tooltips_class32")
+                continue
+            WinGetPos , , &w, &h, hwnd
+            if (w >= 100 && h >= 40)
+                list.Push(hwnd)
+        }
+    }
+    return list
+}
+
+AllDark() {
+    Loop MonitorGetCount()
+        if !(covers.Has(A_Index) || asleep.Has(A_Index))
+            return false
     return true
 }
 
@@ -1258,6 +1455,17 @@ ToggleStandby(n) {
         Restore(n)
     else if !StandBy(n)
         TrayTip "Monitor " n " didn't respond to standby, so it is only blacked out.", "Monitor Master"
+}
+
+; The shortcut for one monitor. One that can't do standby is blacked out instead
+StandbyKey(n) {
+    if (n > MonitorGetCount())
+        return
+    canSleep := found.Has(n) && found[n].canSleep
+    if (asleep.Has(n) || (covers.Has(n) && !canSleep))
+        Restore(n)
+    else if !StandBy(n)
+        BlackOut(n)
 }
 
 Restore(n) {

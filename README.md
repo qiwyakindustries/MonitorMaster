@@ -4,12 +4,37 @@ A small Windows tray app that controls each of your monitors separately. Black o
 
 <img src="assets/icon.png" width="128" alt="Monitor Master icon">
 
+## Screenshots
+
+**Dark mode**
+
+<img src="assets/screenshot-dark.png" alt="The Monitor Master panel in dark mode">
+
+**Light mode**
+
+<img src="assets/screenshot-light.png" alt="The Monitor Master panel in light mode">
+
+## Shortcuts
+
+| Shortcut | One monitor or all | What it does |
+|---|---|---|
+| Win+Ctrl+Shift+Q | All | Black out, or restore |
+| Win+Ctrl+Shift+W | All | Standby, or wake |
+| Ctrl+Alt+0 | All | Restore everything, including monitors in standby |
+| Ctrl+Alt+1 to 9 | One, by number | Black out, or restore |
+| Ctrl+Alt+Shift+1 to 9 | One, by number | Standby, or wake |
+| Ctrl+Alt+B | The one under the mouse | Black out, or restore |
+| Click a dark screen | That one | Restore or wake |
+| Ctrl+Alt+M | | Open the panel |
+
+Use the number row, not the number pad. Press **Identify** in the panel to see each monitor's number, or **?** to see these shortcuts.
+
 ## Features
 
 For each monitor:
 
 - **Black out**: covers the screen in pure black. Windows still sees the monitor, so your open windows stay where they are.
-- **Standby**: puts the monitor itself to sleep to save power.
+- **Standby**: puts the monitor itself to sleep to save power. **Standby all** does every monitor at once. With **Wake on mouse or alarm** ticked, a sleeping screen wakes when you move the mouse onto it, or when an alarm or other window pops up there.
 - **Brightness and contrast**: changes the monitor's own settings. Where that isn't possible, brightness falls back to software dimming.
 - **Blue light filter**: per-monitor strength, with an optional daily schedule.
 - **Input switching**: HDMI, DisplayPort, USB-C and so on.
@@ -28,18 +53,6 @@ The panel has light and dark modes. Drag its edges to resize it: the monitor sec
 Windows may show a "Windows protected your PC" message because the app isn't code-signed. If you'd rather not run the `.exe`, use the source instead: install [AutoHotkey v2](https://www.autohotkey.com/) and double-click `MonitorMaster.ahk`.
 
 **To remove it:** untick **Start with Windows**, choose **Quit** from the tray icon, then delete the `.exe` and the `%AppData%\MonitorMaster` folder.
-
-## Shortcuts
-
-| Keys | Action |
-|---|---|
-| Win+Ctrl+Shift+Q | Black out every monitor, or restore them all |
-| Ctrl+Alt+1 to 9 | Black out or restore that monitor |
-| Ctrl+Alt+B | Black out or restore the monitor under the mouse |
-| Ctrl+Alt+0 | Restore every monitor |
-| Ctrl+Alt+M | Open the panel |
-
-Clicking a black screen also restores it.
 
 ## Requirements
 
@@ -65,7 +78,7 @@ The app makes no network connections. Its settings are saved in `%AppData%\Monit
 
 Every push is compiled by the GitHub Actions workflow in `.github/workflows/build.yml`. To build locally, open `MonitorMaster.ahk` in Ahk2Exe, choose the AutoHotkey v2 64-bit base file and `assets/icon.ico`, and press Convert.
 
-To publish a release, update the version number in both places at the top of `MonitorMaster.ahk`, then create a release on GitHub with a new tag such as `v0.9.5`. The workflow builds the `.exe` and attaches it a few minutes later.
+To publish a release, update the version number in both places at the top of `MonitorMaster.ahk`, then create a release on GitHub with a new tag such as `v0.9.9`. The workflow builds the `.exe` and attaches it a few minutes later.
 
 ## Reporting a problem
 
